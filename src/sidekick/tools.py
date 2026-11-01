@@ -86,5 +86,13 @@ class ToolRegistry():
         self.validate_arguments(name, arguments)
         if tool.func is None:
             raise ValueError(f"Tool '{name}' has no executable function")
+        if tool.requires_approval:
+            raise PermissionError("This tool requires an approved action")
 
+        return tool.func(**arguments)
+    def _execute_tool(self,name:str,arguments:str) ->Any:
+        tool = self.get(name)
+        seld.validate_arguments(name,arguments)
+        if tool.func is None:
+            raise ValueError(f"Tool '{name}' has no executable function")
         return tool.func(**arguments)
