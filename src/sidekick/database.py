@@ -1,4 +1,3 @@
-
 import sqlite3
 from pathlib import Path
 import json
@@ -9,11 +8,14 @@ DATABASE_PATH = Path(__file__).resolve().parents[2] / "sidekick.db"
 def get_connection():
     connection = sqlite3.connect(DATABASE_PATH)
     connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys = ON")
     return connection
 
 
 def initialize_database():
     with get_connection() as connection:
+
+        # Create tasks table for new databases.
         connection.execute("""
             CREATE TABLE IF NOT EXISTS tasks (
                 task_id TEXT PRIMARY KEY,
@@ -22,10 +24,26 @@ def initialize_database():
                 plan TEXT NOT NULL,
                 selected_tools TEXT NOT NULL,
                 result TEXT,
-                created_at TEXT NOT NULL
+                created_at TEXT NOT NULL,
+                execution_state TEXT NOT NULL DEFAULT '{}'
             )
         """)
 
+        # Safely migrate existing databases.
+        columns = {
+            row["name"]
+            for row in connection.execute(
+                "PRAGMA table_info(tasks)"
+            ).fetchall()
+        }
+
+        if "execution_state" not in columns:
+            connection.execute("""
+                ALTER TABLE tasks
+                ADD COLUMN execution_state TEXT NOT NULL DEFAULT '{}'
+            """)
+
+        # Create actions table.
         connection.execute("""
             CREATE TABLE IF NOT EXISTS actions (
                 action_id TEXT PRIMARY KEY,
@@ -52,14 +70,17 @@ def save_task(task):
                 plan,
                 selected_tools,
                 result,
-                created_at
+                created_at,
+                execution_state
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+
             ON CONFLICT(task_id) DO UPDATE SET
                 status = excluded.status,
                 plan = excluded.plan,
                 selected_tools = excluded.selected_tools,
-                result = excluded.result
+                result = excluded.result,
+                execution_state = excluded.execution_state
             """,
             (
                 task.task_id,
@@ -69,6 +90,9 @@ def save_task(task):
                 json.dumps(task.selected_tools),
                 task.result,
                 task.created_at.isoformat(),
+                json.dumps(
+                    task.execution_state.model_dump(mode="json")
+                ),
             ),
         )
 
@@ -101,6 +125,7 @@ def save_action(action):
                 approved_at
             )
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+
             ON CONFLICT(action_id) DO UPDATE SET
                 status = excluded.status,
                 payload = excluded.payload,
@@ -118,6 +143,18 @@ def save_action(action):
                 action.approved_at.isoformat() if action.approved_at else None,
             ),
         )
+        columns = {
+        row["name"]
+        for row in connection.execute(
+            "PRAGMA table_info(actions)"
+            ).fetchall()
+        }
+
+        if "resolution_note" not in columns:
+            connection.execute("""
+            ALTER TABLE actions
+            ADD COLUMN resolution_note TEXT
+        """)
 
 
 def get_action_records():

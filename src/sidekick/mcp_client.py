@@ -1,8 +1,8 @@
 
-import asyncio
-
+from contextlib import AsyncExitStack
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+
 
 class MCPClient:
     def __init__(self):
@@ -15,44 +15,63 @@ class MCPClient:
                 "sidekick.mcp_server"
             ],
         )
-    async def run(self):
-        async with stdio_client(self.server_params) as (read, write):
-            async with ClientSession(read, write) as session:
+        self.session = None
+        self.exit_stack = AsyncExitStack()
 
-                await session.initialize()
+    async def connect(self):
+        try:
+            read, write = await self.exit_stack.enter_async_context(
+                stdio_client(self.server_params)
+            )
 
-                # Discover tools
-                tools_result = await session.list_tools()
+            self.session = await self.exit_stack.enter_async_context(
+                ClientSession(read, write)
+            )
 
-                print("Available MCP tools:")
+            await self.session.initialize()
+            return await self.list_tools()
 
-                for tool in tools_result.tools:
-                    print({
-                        "name": tool.name,
-                        "description": tool.description,
-                        "input_schema": tool.inputSchema,
-                    })
+        except Exception:
+            await self.disconnect()
+            raise
 
-                # Call a discovered tool
-                result = await session.call_tool(
-                    "check_server_status",
-                    arguments={
-                        "hostname": "server01.company.local"
-                    }
-                )
+    async def list_tools(self):
+        if self.session is None:
+            raise RuntimeError("MCP client is not connected")
 
-                print("\nTool result:")
+        result = await self.session.list_tools()
+        return result.tools
 
-                for content in result.content:
-                    if hasattr(content, "text"):
-                        print(content.text)
+    async def call_tool(self, tool_name: str, arguments: dict):
+        if self.session is None:
+            raise RuntimeError("MCP client is not connected")
 
+        return await self.session.call_tool(tool_name, arguments)
 
-async def main():
-    client = MCPClient()
-    await client.run()
+    async def disconnect(self):
+        self.session = None
+        await self.exit_stack.aclose()
+        self.exit_stack = AsyncExitStack()
 
+    
+    async def discover_tools(self):
+        if self.session is None:
+            raise RuntimeError("MCP client is not connected")
 
-if __name__ == "__main__":
-    asyncio.run(main())
+        try:
+            response = await self.session.list_tools()
+            discover_tools = []
+            for tool in response.tools:
+                discover_tools.append({
 
+                    "name" : tool.name,
+                    "description" : tool.description,
+                    "input_schema" : tool.inputSchema,
+
+                })
+
+            return discover_tools
+
+        except Exception as exc:
+            raise RuntimeError(f"MCP Tool Failed: {exc}")from exc
+        
