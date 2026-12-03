@@ -76,23 +76,6 @@ class ToolRegistry:
 
     # Keep your existing validate_arguments() here.
 
-    async def execute(self, name: str, arguments: dict) -> Any:
-        tool = self.get(name)
-        self.validate_arguments(name, arguments)
-
-        if tool.func is None:
-            raise ValueError(f"Tool '{name}' has no executable function")
-
-        if tool.requires_approval:
-            raise PermissionError("This tool requires an approved action")
-
-        result = tool.func(**arguments)
-
-        if inspect.isawaitable(result):
-            result = await result
-
-        return result
-
     async def _execute_tool(self, name: str, arguments: dict) -> Any:
         tool = self.get(name)
         self.validate_arguments(name, arguments)
@@ -117,7 +100,7 @@ class ToolRegistry:
         result = tool.func(**arguments)
         if inspect.isawaitable(result):
             result = await result
-        return tool
+        return result
 
     async def execute(self, name: str, arguments: dict):
         tool = self.get(name)

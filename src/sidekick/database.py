@@ -173,3 +173,22 @@ def get_all_task_records():
         ).fetchall()
 
     return [dict(row) for row in rows]
+
+def claim_action_in_db(action_id: str) -> bool:
+    conn = sqlite3.connect(DATABASE_PATH)
+    try:
+        cursor = conn.cursor()
+        cursor.execute(
+            """UPDATE actions
+            SET status = ?
+            WHERE action_id = ?
+            AND status = ?
+            """,("executing",action_id,"approved")
+
+        )
+
+        conn.commit
+        return cursor.rowcount == 1
+    finally:
+        conn.close()
+

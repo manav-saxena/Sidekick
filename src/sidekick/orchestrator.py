@@ -3,7 +3,7 @@ import json
 from uuid import uuid4
 from datetime import datetime, timezone
 
-from sidekick.models import Task, TaskStatus, ActionStatus,Permi
+from sidekick.models import Task, TaskStatus, ActionStatus
 from sidekick.planner import Planner, TaskPlan
 from sidekick.approvals import ApprovalService
 from sidekick.database import (
@@ -129,13 +129,14 @@ class Orchestrator:
         if state.pending_action_id != action_id:
             raise ValueError("Action does not match pending task action")
 
-        action.status = ActionStatus.EXECUTING
-        save_action(action)
+        arguments = action.payload
 
         try:
-            result = await self.registry._execute_tool(
-                action.action_type,
-                action.payload["arguments"],
+            result = await self.registry._execute_approved(
+                name = action.action_type,
+                arguments = arguments,
+                action_id = action.action_id,
+                task_id = action.task_id,
             )
         except Exception as exc:
             action.status = ActionStatus.FAILED
@@ -218,7 +219,7 @@ class Orchestrator:
                     action = self.approval_service.create_action(
                         task_id=task.task_id,
                         action_type=step.tool_name,
-                        payload={"arguments": arguments},
+                        payload=arguments,
                     )
 
                     state.current_step = index
@@ -342,56 +343,27 @@ class Orchestrator:
 
              return await self.resume_execute(task)
 
-    async def execute_tool_action(self, task, tool_name, arguments):
-        tool = self.tool_registry.get(tool_name)
-        if tool.Permission_level is None:
-            raise PermissionError("no permission has been provided")
-
-        if tool.permission_level == PermissionLevel.READ:
-            return await self.tool_registry.execute(
-                name= tool_name,
-                arguments = arguments
-            )
-
-        if tool.permission_level in(
-            PermissionLevel.Write,
-            PermissionLevel.Critical
-
-        ):
-            action = self.approval_service.create_action(
-                task_id = task.task_id,
-                action_type= tool_name,
-                payload=arguments,
-
-            )
-
-            task.status = TaskStatus.PENDING_APPROVAL
-            task.execution_state.status = "pending_approval"
-            task.execution_state.pending_action_id = action.action_id
-            save_task(task)
-            return {"status": "pending_approval",
-                    "action_id": action.action_id,
-                    "tool_name": tool_name,
-            }
-
-        raise PermissionError("Unsupported permission level")
-
+    
     
 
     async def handle_approval(self, action_id: str, approved: bool):
-        action = self.approval_service.action.get(action_id)
+        action = self.approval_service.actions.get(action_id)
+
 
         if action is None:
             raise KeyError(f"Action '{action_id}' not found")
 
-        task = self.task.get(action.task_id)
+        task = self.tasks.get(action.task_id)
         if task is None:
             raise KeyError(f"Task '{action.task_id}' not found")
+
+        if task.execution_state.pending_action_id != action_id:
+            raise ValueError("Action does not match pending task action")
 
         if not approved:
             self.approval_service.reject_action(action_id)
 
-            task.status = TaskStatus.Failed
+            task.status = TaskStatus.FAILED
             task.execution_state.status = "failed"
             task.execution_state.pending_action_id = None
             task.result = "Action rejected by user"
@@ -401,18 +373,8 @@ class Orchestrator:
 
         self.approval_service.approve_action(action_id)
 
-        result = await self.tool_registry.execute_approved(
-            name = action.action_type,
-            arguments = action.payload,
-            action_id = action.action_id,
-            task_id=action.task_id,
-        )
-        task.execution_state.pending_action_id = None
-        task.execution_state.status = "running"
-        task.status = TaskStatus.RUNNING
-
-        save_task(task)
-        return await self.resume_execute(task)
+        
+        return await self.execute_approved_action(action_id)
 
             
 
